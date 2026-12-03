@@ -1,0 +1,39 @@
+# Optional MySQL for machines that have Docker.
+# The project was developed with a portable local MySQL because Docker was unavailable,
+# so this file is provided as a convenience and is not part of Phase 1's tested path.
+#
+# Usage:
+#   1. Copy .env.docker.example to .env and set strong passwords.
+#   2. docker compose up -d mysql
+#   3. Use port 3307 in DATABASE_URL:
+#      mysql+pymysql://traffic_user:<password>@127.0.0.1:3307/smart_traffic_db
+#
+# The host port is 3307 to avoid colliding with a local MySQL on 3306.
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: smart-traffic-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: smart_traffic_db
+      MYSQL_USER: traffic_user
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      TZ: UTC
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+    ports:
+      - '3307:3306'
+    volumes:
+      - smart_traffic_mysql:/var/lib/mysql
+    healthcheck:
+      test: ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1', '-u', 'root', '-p${MYSQL_ROOT_PASSWORD}']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  smart_traffic_mysql:

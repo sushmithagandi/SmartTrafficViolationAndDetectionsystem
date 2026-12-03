@@ -1,0 +1,24 @@
+# Phase 1 - backend foundation (Python 3.11+)
+fastapi==0.139.0
+uvicorn[standard]==0.50.2
+pydantic==2.13.4
+pydantic-settings==2.14.2
+SQLAlchemy==2.0.51
+PyMySQL==1.2.0
+python-dotenv==1.2.2
+python-jose[cryptography]==3.5.0
+bcrypt==5.1.0
+python-multipart==0.0.32
+email-validator==2.3.0
+
+# Phase 2+ AI/computer vision (install when needed; large downloads)
+# opencv-python==4.12.0.88
+# numpy==2.4.3
+# ultralytics==8.3.0
+# torch==2.9.1
+# torchvision==0.24.1
+# lap==0.5.2
+
+# Testing
+pytest==9.1.1
+httpx==0.28.1
