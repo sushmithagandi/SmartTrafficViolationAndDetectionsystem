@@ -38,16 +38,22 @@ export function AuthProvider({ children }) {
       setLoading(false)
       return
     }
+    // Remember exactly which token is being checked. A login can replace the
+    // stored token while this request is in flight; the late 401 from the old
+    // token must not clear the freshly created session.
+    const tokenBeingValidated = token
     api
       .get('/auth/me')
       .then(({ data }) => {
-        if (!cancelled) {
+        if (!cancelled && localStorage.getItem(TOKEN_KEY) === tokenBeingValidated) {
           setUser(data)
           localStorage.setItem(USER_KEY, JSON.stringify(data))
         }
       })
       .catch(() => {
-        if (!cancelled) clearSession()
+        if (!cancelled && localStorage.getItem(TOKEN_KEY) === tokenBeingValidated) {
+          clearSession()
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
