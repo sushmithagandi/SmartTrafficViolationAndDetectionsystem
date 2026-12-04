@@ -1,6 +1,6 @@
 # Project State & Implementation Checklist
 
-**Last updated:** Phase 1 completion  
+**Last updated:** Phase 2 completion  
 **Rule:** a phase is marked complete only after its code runs and is tested.
 
 ---
@@ -73,17 +73,38 @@
 
 ---
 
-## Phase 2 — Detection, tracking and video pipeline ⬜
+## Phase 2 — Detection, tracking and video pipeline ✅
 
-- [ ] Upload endpoint with MIME/extension/size validation, generated filenames
-- [ ] `processing_jobs` background worker (non-blocking API)
-- [ ] YOLO11 vehicle detector wrapper with configurable confidence
-- [ ] ByteTrack integration and stable tracking IDs
-- [ ] Annotated video output / evidence frames
-- [ ] WebSocket or MJPEG live updates with FPS and progress
-- [ ] Live page wired to real data
-- [ ] Camera CRUD and configuration
-- [ ] Tests with a short sample video
+- [x] Upload endpoint with MIME/extension/size/decode validation, generated filenames
+- [x] `processing_jobs` background worker (non-blocking API, restart recovery to `failed`)
+- [x] YOLO11 vehicle detector wrapper with configurable confidence/device/image size
+- [x] ByteTrack integration and stable tracking IDs (`bytetrack.yaml`)
+- [x] Annotated video output (VP8/WebM) and per-track evidence frame (JPEG)
+- [x] WebSocket live updates (`/api/videos/ws/jobs/{id}`) plus polling fallback
+- [x] Live page wired to real uploads, jobs, progress, FPS, playback and tracks
+- [x] Camera/source CRUD (`/api/cameras`, admin writes)
+- [x] Vehicles API + real records page (search, type filter, pagination, snapshots)
+- [x] Dashboard counters and latest-job panel from database/API only
+- [x] Per-track detection log sampling (new track always logged at least once)
+- [x] Tests with synthetic uploads and real weights; short real clip end-to-end
+- [x] Additive idempotent migration for existing Phase 1 dev databases
+- [x] Frontend production build passes
+
+### Measured Phase 2 verification (real runs, this machine, CPU)
+
+| Run | Frames | Detections | Unique tracks | Processing FPS | Notes |
+|---|---|---|---|---|---|
+| `car-detection.mp4` | 377 / 377 | 2 cars | 1 | 3.81 | 99.07 s processing, 7.47 s model load |
+| `car-pass.webm` | 63 / 63 | 2 cars | 1 | measured 1.94–4.15 | short excerpt; FPS varies with CPU load |
+
+- Only **2 genuine vehicle detections** exist in the sample clip; no counts were inflated.
+- Annotated output is WebM because OpenCV's bundled FFmpeg lacks an H.264 encoder on this
+  machine and Chromium cannot decode the `mp4v` MPEG-4 Part 2 codec.
+- Real evidence: `backend/evidence/jobs/<id>/annotated.webm` and `tracks/track_*.jpg`.
+- Backend tests: **20 passed**. Frontend build: **403 kB JS / 56 kB CSS**.
+- Browser-verified: login, Live Monitoring playback, WebSocket status, job refresh,
+  Vehicle Records search/snapshots, Dashboard counters; no console errors.
+- Full report: [phase2_testing_report.md](phase2_testing_report.md).
 
 ---
 

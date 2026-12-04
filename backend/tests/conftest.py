@@ -40,6 +40,16 @@ def registered_admin(client, admin_credentials):
 
 
 @pytest.fixture(scope="session")
+def admin_token(client, admin_credentials, registered_admin):
+    login = client.post(
+        "/api/auth/login",
+        json={"email": admin_credentials["email"], "password": admin_credentials["password"]},
+    )
+    assert login.status_code == 200, login.text
+    return login.json()["access_token"]
+
+
+@pytest.fixture(scope="session")
 def admin_headers(client, admin_credentials, registered_admin):
     login = client.post(
         "/api/auth/login",

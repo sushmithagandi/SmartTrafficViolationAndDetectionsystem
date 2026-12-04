@@ -33,6 +33,36 @@ api.interceptors.response.use(
   },
 )
 
+/**
+ * Build a URL for <img>/<video> tags. Browsers cannot send an Authorization
+ * header on media elements, so the backend also accepts ?token=.
+ */
+export function mediaUrl(path, token) {
+  if (!path) return null
+  if (/^https?:\/\//i.test(path)) return path
+
+  const base = (api.defaults.baseURL || '/api').replace(/\/$/, '')
+  const fullPath = path.startsWith(`${base}/`) || path === base ? path : `${base}${path.startsWith('/') ? '' : '/'}${path}`
+
+  if (!token) return fullPath
+  return `${fullPath}${fullPath.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+}
+
+/** WebSocket URL that works both through the Vite proxy and against a direct API URL. */
+export function websocketUrl(path, token) {
+  const base = (api.defaults.baseURL || '/api').replace(/\/$/, '')
+  const secure = window.location.protocol === 'https:'
+  let origin = window.location.host
+
+  if (/^https?:\/\//i.test(base)) {
+    const parsed = new URL(base)
+    origin = parsed.host
+  }
+  const prefix = /^https?:\/\//i.test(base) ? new URL(base).pathname.replace(/\/$/, '') : base
+
+  return `${secure ? 'wss' : 'ws'}://${origin}${prefix}${path}?token=${encodeURIComponent(token)}`
+}
+
 export function apiErrorMessage(error, fallback = 'Something went wrong. Please try again.') {
   const detail = error?.response?.data?.detail
   if (typeof detail === 'string') return detail

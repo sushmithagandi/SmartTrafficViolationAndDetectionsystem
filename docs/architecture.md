@@ -6,28 +6,42 @@ The system ingests traffic video, detects and tracks vehicles, evaluates potenti
 violations across time, reads Indian registration plates, stores evidence and exposes a
 review dashboard.
 
-Phase 1 establishes the application backbone. The AI pipeline is deliberately absent until
-Phase 2, so this document separates **implemented** from **planned** components.
+Phase 1 established the application backbone. Phase 2 adds the real video pipeline:
+validated upload, background job, YOLO11n detection, ByteTrack IDs, annotated output and
+persisted vehicle/detection records. Later phases add violations, ANPR and verification.
 
 ---
 
-## 2. Implemented architecture (Phase 1)
+## 2. Implemented architecture (Phase 2)
 
 ```mermaid
 flowchart LR
     U[Administrator] -->|HTTPS / JSON| R[React 19 + Vite<br/>Tailwind UI]
     R -->|Axios /api| V[Vite dev proxy]
+    R <-->|WebSocket /api| V
     V --> F[FastAPI application]
     F --> A[Auth routes<br/>JWT + bcrypt]
+    F --> M[Video / camera / vehicle routes]
     F --> H[Health route]
-    A --> D[(MySQL 8.4<br/>smart_traffic_db)]
-    H --> D
+    M --> Q[Background job manager]
+    Q --> P[Video processor]
+    P --> DET[YOLO11n detector]
+    DET --> TRK[ByteTrack]
+    TRK --> AGG[Track registry + snapshots]
+    AGG --> OUT[Annotated WebM + JPEG crops]
+    P --> L[(Detection logs)]
+    P --> DB[(MySQL 8.4<br/>smart_traffic_db)]
+    A --> DB
+    H --> DB
     F --> S[Pydantic settings<br/>backend/.env]
-    F --> L[Structured logs]
+    F --> LOG[Structured logs]
+    OUT --> FS[(uploads / evidence)]
 ```
 
-**Request path:** browser → Vite (`:5173`) → `/api` proxy → Uvicorn (`:8000`) → route →
-SQLAlchemy → MySQL (`:3306`).
+**Video request path:** browser → Vite (`:5173`) → `/api/videos/upload` → validated file in
+`backend/uploads` → `processing_jobs` row → thread-pool worker → OpenCV frames → YOLO11n →
+ByteTrack → annotated frames + snapshots → MySQL stats/records → WebSocket/polling updates →
+browser playback.
 
 **Authentication path:**
 
@@ -37,6 +51,12 @@ SQLAlchemy → MySQL (`:3306`).
 4. Frontend stores the token and attaches `Authorization: Bearer …`.
 5. Protected routes resolve the user and enforce roles.
 6. A `401` clears the session; a reload validates the token via `/api/auth/me`.
+7. `<video>`/`<img>` media use a JWT query token because browsers cannot set that header.
+
+**Job lifecycle:** `queued → processing → completed|failed`. On startup, jobs left in
+`processing` by a crash are marked `failed` with an explicit reason rather than being
+silently resumed. Each job owns its detector/tracker instance, so ByteTrack state cannot
+leak between videos.
 
 ---
 
@@ -92,23 +112,25 @@ flowchart TB
 
 ---
 
-## 4. Planned module boundaries
+## 4. Module boundaries
 
-| Module | Responsibility | Key contract |
+| Module | Responsibility | Status |
 |---|---|---|
-| `ai/vehicle_detection.py` | YOLO11 inference, class/confidence filtering | `detect(frame) -> [Detection]` |
-| `ai/tracking.py` | ByteTrack state, stable IDs, expiry | `update(detections, frame) -> [Track]` |
-| `ai/helmet_detection.py` | Helmet/no-helmet classification and rider association | `evaluate(track, frame) -> Observation` |
-| `ai/triple_riding.py` | Person–motorcycle association and count | `evaluate(track, persons) -> Observation` |
-| `ai/red_light_detection.py` | Signal state + stop-line geometry | `crossing(track, line, signal) -> Event?` |
-| `ai/wrong_side_detection.py` | Direction vector vs permitted vector | `evaluate(track) -> Observation` |
-| `ai/plate_detection.py` | Plate localisation | `detect(vehicle_crop) -> Box?` |
-| `ai/plate_ocr.py` | Preprocess, OCR, validate Indian formats | `read(crop) -> PlateResult` |
-| `ai/verification.py` | Temporal consistency, duplicate suppression | `observe() / finalize()` |
-| `ai/evidence_generator.py` | Best frame, clip, SHA-256 | `build(event) -> Evidence` |
-| `services/video_processor.py` | Orchestrate pipeline as a background job | `process(job_id)` |
+| `ai/vehicle_detection.py` | YOLO11 inference, filtering, ByteTrack association | ✅ Phase 2 |
+| `ai/tracking.py` | Per-track aggregation, best frame/confidence | ✅ Phase 2 |
+| `ai/visualization.py` | Boxes, IDs, FPS overlay for annotated output | ✅ Phase 2 |
+| `services/video_processor.py` | Orchestrate upload → detection → tracking → output → DB | ✅ Phase 2 |
+| `services/job_manager.py` | Thread-pool worker, one run per job | ✅ Phase 2 |
+| `ai/helmet_detection.py` | Helmet/no-helmet classification and rider association | ⬜ Phase 3–4 |
+| `ai/triple_riding.py` | Person–motorcycle association and count | ⬜ Phase 4 |
+| `ai/red_light_detection.py` | Signal state + stop-line geometry | ⬜ Phase 4 |
+| `ai/wrong_side_detection.py` | Direction vector vs permitted vector | ⬜ Phase 4 |
+| `ai/plate_detection.py` | Plate localisation | ⬜ Phase 3/6 |
+| `ai/plate_ocr.py` | Preprocess, OCR, validate Indian formats | ⬜ Phase 6 |
+| `ai/verification.py` | Temporal consistency, duplicate suppression | ⬜ Phase 5 |
+| `ai/evidence_generator.py` | Best frame, clip, SHA-256 | ⬜ Phase 6 |
 
-A single shared `Observation` record feeds the verification engine so that single-frame
+A single shared `Observation` record will feed the verification engine so that single-frame
 and multi-frame modes can be compared on identical inputs.
 
 ---
@@ -145,9 +167,10 @@ improvement is claimed.
 
 - MySQL stores users, cameras, vehicles, violations, detection logs, review history and
   processing jobs.
-- Video uploads and evidence files live on disk under `backend/uploads` and
-  `backend/evidence`; only relative paths are stored in MySQL.
-- Evidence files will be hashed with SHA-256 at creation and re-verified on access.
+- Video uploads live under `backend/uploads/videos/`; annotated output and track crops live
+  under `backend/evidence/jobs/<job_id>/`; only relative paths are stored in MySQL.
+- Phase 2 stores a browser-playable WebM (VP8) output and one best JPEG crop per track.
+- Evidence files will be hashed with SHA-256 at creation and re-verified on access (Phase 6).
 - Paths are generated server-side; user-supplied filenames are never trusted.
 
 ---
@@ -173,8 +196,8 @@ improvement is claimed.
 - Secrets only in environment files; `.env` is gitignored.
 - Passwords hashed, never returned by APIs.
 - Role checks at dependency level (`admin`, `reviewer`, `viewer`).
-- Upload validation will enforce extension, MIME, size and safe filenames.
-- Evidence routes will require authentication and role authorisation.
+- Uploads enforce extension, size and decodability, with generated filenames.
+- Media routes require authentication; query tokens are accepted only for `<video>`/`<img>`.
 - Review actions will append immutable history rows.
 - Audit logging and retention policy are scheduled for Phase 7.
 - The system never issues fines or asserts legal guilt.
@@ -193,5 +216,5 @@ Local machine
 ```
 
 Production (future): containerised MySQL, FastAPI workers, a reverse proxy and a built
-React bundle served over HTTPS. `docker-compose.yml` will be added with the deployment
-phase; it is not required for Phase 1 local development.
+React bundle served over HTTPS. `docker-compose.yml` exists as an optional deployment
+starting point; the tested development workflow uses the local scripts.

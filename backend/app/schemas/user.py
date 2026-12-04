@@ -1,7 +1,7 @@
 """User schemas."""
-from datetime import datetime
-
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from app.schemas.common import UTCDateTime
 
 
 class UserCreate(BaseModel):
@@ -26,4 +26,4 @@ class UserRead(BaseModel):
     name: str
     email: EmailStr
     role: str
-    created_at: datetime
+    created_at: UTCDateTime

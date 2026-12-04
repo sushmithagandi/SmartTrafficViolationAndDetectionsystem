@@ -11,13 +11,13 @@ bcrypt==5.1.0
 python-multipart==0.0.32
 email-validator==2.3.0
 
-# Phase 2+ AI/computer vision (install when needed; large downloads)
-# opencv-python==4.12.0.88
-# numpy==2.4.3
-# ultralytics==8.3.0
-# torch==2.9.1
-# torchvision==0.24.1
-# lap==0.5.2
+# Phase 2 - YOLO11 detection + ByteTrack tracking (large download, ~700 MB with torch)
+ultralytics==8.4.226
+opencv-python==5.1.0.95
+numpy==2.4.6
+torch==2.15.0
+torchvision==0.29.2
+lapx==0.13.1
 
 # Testing
 pytest==9.1.1

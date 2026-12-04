@@ -1,27 +1,15 @@
-import { AlertTriangle, BarChart3, Car, ClipboardCheck, Image, Video } from 'lucide-react'
+import { AlertTriangle, BarChart3, ClipboardCheck, Image } from 'lucide-react'
 import { Route, Routes } from 'react-router-dom'
 import PlaceholderPage from './components/PlaceholderPage'
 import ProtectedRoute from './components/ProtectedRoute'
 import DashboardLayout from './layouts/DashboardLayout'
 import Dashboard from './pages/Dashboard'
+import LiveMonitoring from './pages/LiveMonitoring'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
+import Vehicles from './pages/Vehicles'
 
 const MODULES = {
-  live: {
-    icon: Video,
-    title: 'Live Monitoring',
-    phase: 'Phase 2',
-    summary:
-      'Upload recorded traffic video or connect a camera, watch YOLO11 detections and ByteTrack IDs in real time, and receive verified violation alerts over WebSocket.',
-    capabilities: [
-      'Drag-and-drop traffic video upload with validation and size limits',
-      'YOLO11 detection overlay: boxes, class labels and confidence',
-      'ByteTrack persistent vehicle IDs and movement trails',
-      'Live FPS, processed-frame progress and start/stop controls',
-      'WebSocket alerts for multi-frame confirmed events',
-    ],
-  },
   violations: {
     icon: AlertTriangle,
     title: 'Violation Management',
@@ -48,20 +36,6 @@ const MODULES = {
       'Short MP4 evidence clips around the crossing/event moment',
       'SHA-256 hashes to detect post-capture tampering',
       'Restricted evidence access by role and retention policy',
-    ],
-  },
-  vehicles: {
-    icon: Car,
-    title: 'Vehicle Records',
-    phase: 'Phase 2 – 6',
-    summary:
-      'Browse tracked vehicles, their recognised Indian registration numbers, detection spans and related violation history.',
-    capabilities: [
-      'Track ID, vehicle type and registration number search',
-      'First/last detected timestamps and camera source',
-      'Related violations with confidence and review status',
-      'Unrecognized plates routed for manual review',
-      'Plate validation against Indian registration formats',
     ],
   },
   analytics: {
@@ -107,6 +81,8 @@ export default function App() {
         }
       >
         <Route index element={<Dashboard />} />
+        <Route path="live" element={<LiveMonitoring />} />
+        <Route path="vehicles" element={<Vehicles />} />
         {Object.entries(MODULES).map(([path, props]) => (
           <Route key={path} path={path} element={<PlaceholderPage {...props} />} />
         ))}

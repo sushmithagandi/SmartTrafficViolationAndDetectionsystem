@@ -20,6 +20,9 @@ class DetectionLog(Base):
     camera_id: Mapped[int] = mapped_column(
         ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    job_id: Mapped[int | None] = mapped_column(
+        ForeignKey("processing_jobs.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     tracking_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     object_class: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
     confidence: Mapped[float] = mapped_column(Float, nullable=False)

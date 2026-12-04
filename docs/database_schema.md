@@ -3,8 +3,9 @@
 **Database:** `smart_traffic_db`  
 **Engine:** InnoDB · **Charset:** `utf8mb4` · **Collation:** `utf8mb4_0900_ai_ci`
 
-The schema is created by `backend/init_db.py` from SQLAlchemy models. Alembic migrations
-are planned for Phase 7; until then `AUTO_CREATE_TABLES=true` is a development convenience.
+The schema is created by `backend/init_db.py` from SQLAlchemy models. Existing Phase 1 dev
+databases were upgraded in place by the idempotent `backend/migrate_phase2.py`, which adds
+the Phase 2 columns, indexes and foreign keys. Alembic migrations replace this in Phase 7.
 
 ---
 
@@ -15,6 +16,9 @@ erDiagram
     USERS ||--o{ REVIEW_HISTORY : "makes"
     CAMERAS ||--o{ VIOLATIONS : "captures"
     CAMERAS ||--o{ DETECTION_LOGS : "produces"
+    CAMERAS ||--o{ PROCESSING_JOBS : "source for"
+    PROCESSING_JOBS ||--o{ VEHICLES : "produces"
+    PROCESSING_JOBS ||--o{ DETECTION_LOGS : "groups"
     VEHICLES ||--o{ VIOLATIONS : "commits"
     VIOLATIONS ||--o{ REVIEW_HISTORY : "has"
 
@@ -42,6 +46,8 @@ erDiagram
         int tracking_id
         string vehicle_type
         string registration_number
+        int job_id FK
+        string snapshot_path
         datetime first_detected_at
         datetime last_detected_at
     }
@@ -69,6 +75,7 @@ erDiagram
     DETECTION_LOGS {
         int id PK
         int camera_id FK
+        int job_id FK
         int tracking_id
         string object_class
         float confidence
@@ -94,7 +101,12 @@ erDiagram
         int total_frames
         int processed_frames
         text error_message
+        int camera_id FK
+        string source_path
+        string output_path
+        json stats_json
         datetime created_at
+        datetime updated_at
         datetime completed_at
     }
 ```
@@ -134,6 +146,8 @@ erDiagram
 | `tracking_id` | INT | NOT NULL, indexed |
 | `vehicle_type` | VARCHAR(40) | NOT NULL, indexed |
 | `registration_number` | VARCHAR(20) | NOT NULL, default `Unrecognized`, indexed |
+| `job_id` | INT | FK → `processing_jobs.id` ON DELETE CASCADE, indexed, nullable |
+| `snapshot_path` | VARCHAR(512) | NULL (best track crop, relative to evidence root) |
 | `first_detected_at` | DATETIME | NOT NULL |
 | `last_detected_at` | DATETIME | NOT NULL |
 
@@ -165,6 +179,7 @@ erDiagram
 |---|---|---|
 | `id` | INT | PK |
 | `camera_id` | INT | FK → `cameras.id` ON DELETE CASCADE, indexed |
+| `job_id` | INT | FK → `processing_jobs.id` ON DELETE CASCADE, indexed, nullable |
 | `tracking_id` | INT | NULL, indexed |
 | `object_class` | VARCHAR(60) | NOT NULL, indexed |
 | `confidence` | FLOAT | NOT NULL |
@@ -196,7 +211,12 @@ erDiagram
 | `total_frames` | INT | NOT NULL, default 0 |
 | `processed_frames` | INT | NOT NULL, default 0 |
 | `error_message` | TEXT | NULL |
+| `camera_id` | INT | FK → `cameras.id` ON DELETE SET NULL, indexed, nullable |
+| `source_path` | VARCHAR(512) | NULL (generated upload path) |
+| `output_path` | VARCHAR(512) | NULL (annotated WebM path) |
+| `stats_json` | JSON | NULL (measured FPS, counts, tracks, detector config) |
 | `created_at` | DATETIME | NOT NULL, indexed |
+| `updated_at` | DATETIME | NOT NULL |
 | `completed_at` | DATETIME | NULL |
 
 ---
@@ -221,7 +241,9 @@ These are stored as strings for flexibility; they will be validated by Pydantic 
 - Foreign keys are indexed to keep joins and cascades fast.
 - Violation filters (`type`, `status`, `event_timestamp`) are indexed for the management table.
 - Detection logs are indexed by camera, frame and track for temporal reconstruction.
-- Jobs are indexed by status for worker polling.
+- Job status and creation-time indexes support queue polling and the dashboard.
+- Vehicles link to their producing job so deleting a job removes derived rows deterministically.
+- Detection logs link to both camera and job for per-run temporal reconstruction.
 
 ---
 
@@ -259,6 +281,20 @@ JOIN vehicles ve ON ve.id = v.vehicle_id
 JOIN cameras c ON c.id = v.camera_id
 ORDER BY v.event_timestamp DESC
 LIMIT 20;
+
+-- Phase 2 pipeline
+SELECT id, video_name, status, progress, processed_frames, total_frames,
+       JSON_EXTRACT(stats_json, '$.processing_fps') AS measured_fps
+FROM processing_jobs
+ORDER BY created_at DESC;
+
+SELECT v.id, v.tracking_id, v.vehicle_type, v.registration_number,
+       v.snapshot_path, j.video_name
+FROM vehicles v
+LEFT JOIN processing_jobs j ON j.id = v.job_id
+ORDER BY v.id DESC;
+
+SELECT COUNT(*) AS sampled_detections FROM detection_logs;
 ```
 
 ---
@@ -272,6 +308,9 @@ LIMIT 20;
 5. Duplicate event prevention is enforced in the verification layer and will add a
    uniqueness key on `(vehicle_id, violation_type, camera_id, event window)` in Phase 5.
 6. Deleting a violation cascades its review history; deleting a reviewer is restricted.
+7. Deleting a processing job removes its vehicle rows, detection logs and evidence directory.
+8. Deleting a camera is blocked while processing jobs reference it (`409`).
+9. `registration_number` stays `Unrecognized` until OCR produces a validated plate.
 
 ---
 

@@ -1,7 +1,7 @@
 """Reusable FastAPI dependencies for authentication and authorisation."""
 from collections.abc import Callable
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
@@ -48,6 +48,34 @@ def get_optional_current_user(
     if not token:
         return None
     return _user_from_token(token, db)
+
+
+def authenticate_token(token: str, db: Session) -> User:
+    """Public token resolver used by WebSocket and media endpoints."""
+    if not token:
+        raise CREDENTIALS_EXCEPTION
+    return _user_from_token(token, db)
+
+
+def get_current_user_media(
+    request: Request,
+    token: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> User:
+    """Authenticate an <img>/<video> request.
+
+    Browsers cannot attach an Authorization header to media elements, so a
+    short-lived access token may be supplied as ``?token=``. A normal bearer
+    header is also accepted (for Axios/blob requests).
+    """
+    raw_token = token
+    if not raw_token:
+        header = request.headers.get("authorization", "")
+        if header.lower().startswith("bearer "):
+            raw_token = header[7:].strip()
+    if not raw_token:
+        raise CREDENTIALS_EXCEPTION
+    return _user_from_token(raw_token, db)
 
 
 def require_roles(*allowed_roles: str) -> Callable:

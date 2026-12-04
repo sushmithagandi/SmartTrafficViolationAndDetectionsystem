@@ -28,16 +28,25 @@ $proc = Start-Process -FilePath $Mysqld -ArgumentList "--defaults-file=$Defaults
 Write-Host "Starting MySQL (PID $($proc.Id)) ..."
 
 $env:MYSQL_PWD = $rootPassword
+$probeErrorAction = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 try {
     for ($i = 0; $i -lt 45; $i++) {
         Start-Sleep -Seconds 1
-        & $Mysqladmin --defaults-file=$Defaults -u root ping 2>$null | Out-Null
+        if ($proc.HasExited) {
+            Write-Error "MySQL exited during startup (code $($proc.ExitCode)). Check $MysqlRoot\logs\mysql-error.log"
+        }
+        # Suppress all streams: the first probe legitimately writes "connection failed"
+        # to stderr before the server is accepting connections. With
+        # ErrorActionPreference=Stop that would otherwise abort this script.
+        & $Mysqladmin --defaults-file=$Defaults -u root ping *> $null
         if ($LASTEXITCODE -eq 0) {
             Write-Host 'MySQL is ready on 127.0.0.1:3306.'
             exit 0
         }
     }
 } finally {
+    $ErrorActionPreference = $probeErrorAction
     Remove-Item Env:MYSQL_PWD -ErrorAction SilentlyContinue
 }
 

@@ -40,8 +40,17 @@ class Settings(BaseSettings):
 
     device: str = "cpu"
     detection_confidence: float = 0.45
+    inference_size: int = 640
     track_buffer: int = 30
     frame_skip: int = 0
+
+    # Phase 2 - detection / tracking pipeline
+    yolo_weights: str = "weights/yolo11n.pt"
+    tracker_config: str = "bytetrack.yaml"
+    output_codec: str = "VP80"
+    detection_log_interval: int = 5
+    job_workers: int = 1
+    max_video_frames: int = 0  # 0 = process the whole video
 
     @field_validator("allowed_video_extensions")
     @classmethod
@@ -69,6 +78,11 @@ class Settings(BaseSettings):
     @property
     def evidence_path(self) -> Path:
         path = Path(self.evidence_dir)
+        return path if path.is_absolute() else BASE_DIR / path
+
+    @property
+    def weights_path(self) -> Path:
+        path = Path(self.yolo_weights)
         return path if path.is_absolute() else BASE_DIR / path
 
 
