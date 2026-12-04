@@ -26,9 +26,10 @@ api.interceptors.response.use(
     const requestToken = (error.config?.headers?.Authorization || '').replace(/^Bearer\s+/i, '')
     const currentToken = localStorage.getItem(TOKEN_KEY)
 
-    // Only end the session for a 401 on the token that is currently stored.
+    // Only end the session for a 401 that belongs to the current auth state.
     // A slow /auth/me for an old token must not log out a user who just signed in.
-    if (status === 401 && !isAuthAttempt && requestToken && requestToken === currentToken) {
+    const isCurrentSession = requestToken ? requestToken === currentToken : !currentToken
+    if (status === 401 && !isAuthAttempt && isCurrentSession) {
       localStorage.removeItem(TOKEN_KEY)
       localStorage.removeItem(USER_KEY)
       window.dispatchEvent(new CustomEvent('sts:unauthorized'))

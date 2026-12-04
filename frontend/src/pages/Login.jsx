@@ -37,7 +37,9 @@ export default function Login() {
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
 
-  if (user) return <Navigate to={from} replace />
+  // Wait for the stored session check to finish before redirecting, otherwise a
+  // stale cached user can bounce the user away from the form mid-validation.
+  if (user && !loading) return <Navigate to={from} replace />
 
   const isRegister = mode === 'register'
 
