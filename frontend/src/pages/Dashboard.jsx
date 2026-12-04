@@ -1,5 +1,6 @@
 import {
   Activity,
+  AlertTriangle,
   ArrowRight,
   Car,
   CheckCircle2,
@@ -22,14 +23,14 @@ import useBackendHealth from '../hooks/useBackendHealth'
 import api from '../services/api'
 
 const PHASES = [
-  { name: 'Phase 1 · Foundation, database & auth', status: 'done', detail: 'Backend, schema, JWT auth, React shell' },
-  { name: 'Phase 2 · Detection, tracking & video pipeline', status: 'done', detail: 'YOLO11 + ByteTrack + annotated output' },
-  { name: 'Phase 3 · Custom helmet & plate models', status: 'next', detail: 'Dataset prep, training, evaluation' },
-  { name: 'Phase 4 · Violation engines', status: 'planned', detail: 'Helmet, triple riding, red light, wrong side' },
-  { name: 'Phase 5 · Multi-frame verification research', status: 'planned', detail: 'Temporal consistency + comparison study' },
-  { name: 'Phase 6 · ANPR & evidence packages', status: 'planned', detail: 'OCR, clips, SHA-256 integrity' },
-  { name: 'Phase 7 · Full API & review workflow', status: 'planned', detail: 'Jobs, violations, review history' },
-  { name: 'Phase 8 · Analytics dashboards', status: 'planned', detail: 'Charts, filters, evidence gallery' },
+  { name: 'Phase 1 - Foundation, database & auth', status: 'done', detail: 'Backend, schema, JWT auth, React shell' },
+  { name: 'Phase 2 - Detection, tracking & video pipeline', status: 'done', detail: 'YOLO11 + ByteTrack + annotated output' },
+  { name: 'Phase 3 - Custom helmet & plate models', status: 'next', detail: 'Dataset prep, training, evaluation' },
+  { name: 'Phase 4 - Violation engines', status: 'done', detail: 'Triple riding, wrong side, red light rules' },
+  { name: 'Phase 5 - Multi-frame verification research', status: 'done', detail: 'Temporal support, suppression, comparison counts' },
+  { name: 'Phase 6 - ANPR & evidence packages', status: 'planned', detail: 'OCR, clips, SHA-256 integrity' },
+  { name: 'Phase 7 - Full API & review workflow', status: 'done', detail: 'Violations, reviews, analytics endpoints' },
+  { name: 'Phase 8 - Analytics dashboards', status: 'done', detail: 'Charts, filters, evidence gallery' },
 ]
 
 const JOB_BADGES = {
@@ -53,12 +54,17 @@ export default function Dashboard() {
   const { user } = useAuth()
   const { data, error, loading, lastChecked, refresh } = useBackendHealth()
   const [stats, setStats] = useState(null)
+  const [summary, setSummary] = useState(null)
   const [statsError, setStatsError] = useState(false)
 
   const loadStats = useCallback(async () => {
     try {
-      const { data: pipeline } = await api.get('/videos/stats')
-      setStats(pipeline)
+      const [pipelineRes, summaryRes] = await Promise.all([
+        api.get('/videos/stats'),
+        api.get('/violations/summary').catch(() => ({ data: null })),
+      ])
+      setStats(pipelineRes.data)
+      setSummary(summaryRes.data)
       setStatsError(false)
     } catch {
       setStatsError(true)
@@ -91,15 +97,15 @@ export default function Dashboard() {
         <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
           <div>
             <p className="inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-700 ring-1 ring-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
-              <Sparkles className="size-3.5" /> Phase 2 complete
+              <Sparkles className="size-3.5" /> Phase 4–5 live
             </p>
             <h2 className="mt-3 text-2xl font-bold tracking-tight sm:text-3xl">
               {greeting}, {firstName}.
             </h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-500 dark:text-slate-400">
-              The detection pipeline is live: upload footage, run YOLO11n with ByteTrack, and watch
-              measured progress, annotated video and persisted vehicle tracks. All values on this
-              page come from the database or your latest real analysis.
+              Detection, tracking and multi-frame verification are live. Upload footage, run
+              YOLO11n + ByteTrack, and review real violations that survived temporal checks.
+              All values come from the database.
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               <Link
@@ -152,11 +158,11 @@ export default function Dashboard() {
           tone="violet"
         />
         <StatCard
-          icon={Gauge}
-          label="Detection logs"
-          value={stats ? stats.detections.toLocaleString() : statsError ? '—' : '…'}
-          hint="Sampled YOLO detections stored"
-          tone="emerald"
+          icon={AlertTriangle}
+          label="Violations"
+          value={summary ? summary.total.toLocaleString() : statsError ? '—' : '…'}
+          hint={summary ? `${summary.pending} pending · ${summary.verified} verified` : 'Loading violation summary'}
+          tone="rose"
         />
         <StatCard
           icon={Activity}

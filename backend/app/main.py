@@ -9,11 +9,13 @@ from sqlalchemy import update
 from app.config import settings
 from app.database import Base, SessionLocal, engine
 from app.routes import (
+    analytics_router,
     auth_router,
     cameras_router,
     health_router,
     vehicles_router,
     videos_router,
+    violations_router,
 )
 from app.services import job_manager
 
@@ -99,6 +101,8 @@ app.include_router(auth_router, prefix=settings.api_v1_prefix)
 app.include_router(cameras_router, prefix=settings.api_v1_prefix)
 app.include_router(videos_router, prefix=settings.api_v1_prefix)
 app.include_router(vehicles_router, prefix=settings.api_v1_prefix)
+app.include_router(violations_router, prefix=settings.api_v1_prefix)
+app.include_router(analytics_router, prefix=settings.api_v1_prefix)
 
 
 @app.get("/", tags=["Root"])

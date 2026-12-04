@@ -134,7 +134,7 @@ export default function DashboardLayout() {
           <span>Academic decision-support prototype. All detections require human review.</span>
         </div>
         <p className="text-center text-[10px] font-medium uppercase tracking-widest text-slate-400 dark:text-slate-600">
-          Phase 2 · Vision pipeline v2.0
+          Phase 4–5 · Verification live v3.0
         </p>
       </div>
     </div>

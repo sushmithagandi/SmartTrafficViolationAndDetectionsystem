@@ -5,6 +5,7 @@ is measured from the actual video; nothing is seeded or simulated.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import shutil
@@ -14,12 +15,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import SessionLocal
-from app.models import Camera, DetectionLog, ProcessingJob, Vehicle
+from app.models import Camera, DetectionLog, ProcessingJob, Vehicle, Violation
 from app.utils.files import probe_video
 from app.utils.storage import (
     ensure_allowed_media,
@@ -99,14 +100,21 @@ def process_job(job_id: int, progress_callback: ProgressCallback | None = None) 
 def _process(db: Session, job: ProcessingJob, progress_callback: ProgressCallback | None) -> None:
     import cv2
 
-    from ai import VEHICLE_LABELS, TrackRegistry, VehicleDetector, annotate_frame
+    from ai import (
+        MultiFrameVerifier,
+        TrackRegistry,
+        VEHICLE_LABELS,
+        VehicleDetector,
+        annotate_frame,
+    )
 
     if not job.source_path:
         raise ValueError("Job has no source video")
     source = ensure_allowed_media(resolve_storage_path(job.source_path))
     if not source.is_file():
         raise FileNotFoundError(f"Source video is missing: {job.source_path}")
-    if not job.camera_id or db.get(Camera, job.camera_id) is None:
+    camera = db.get(Camera, job.camera_id) if job.camera_id else None
+    if camera is None:
         raise ValueError("Job is not linked to a camera/source")
 
     probe = probe_video(source)
@@ -171,11 +179,20 @@ def _process(db: Session, job: ProcessingJob, progress_callback: ProgressCallbac
     )
     model_load_seconds = round(time.perf_counter() - setup_started, 2)
 
+    verifier = MultiFrameVerifier(
+        frame_width=width,
+        frame_height=height,
+        permitted_direction=camera.permitted_direction,
+        configuration=camera.configuration or {},
+    )
+
     registry = TrackRegistry()
     class_counts: Counter[str] = Counter()
     best_snapshots: dict[int, tuple[float, object, int]] = {}
     pending_logs: list[DetectionLog] = []
     last_logged_frame: dict[int, int] = {}
+    violation_events = []
+    evidence_frames: dict[tuple[str, int], tuple[float, object]] = {}
 
     frame_index = 0
     processed = 0
@@ -210,6 +227,21 @@ def _process(db: Session, job: ProcessingJob, progress_callback: ProgressCallbac
 
             annotated = annotate_frame(frame, detections, frame_index, processed_fps)
             writer.write(annotated[:write_height, :write_width])
+
+            new_events = verifier.update(
+                detections,
+                frame_index,
+                seen_at,
+                frame_bgr=frame,
+            )
+            for event in new_events:
+                violation_events.append(event)
+                key = (event.violation_type, event.track_id)
+                previous = evidence_frames.get(key)
+                if previous is None or event.confidence >= previous[0]:
+                    # Bounded: only verified events are kept, at most 50 frames.
+                    if len(evidence_frames) < 50 or key in evidence_frames:
+                        evidence_frames[key] = (event.confidence, annotated.copy())
 
             # Keep the highest-confidence crop per tracked vehicle as a preview.
             for detection in vehicle_detections:
@@ -296,20 +328,75 @@ def _process(db: Session, job: ProcessingJob, progress_callback: ProgressCallbac
         if cv2.imwrite(str(snapshot_file), snapshot[1], [cv2.IMWRITE_JPEG_QUALITY, 85]):
             snapshot_paths[summary.track_id] = to_storage_str(snapshot_file)
 
+    # A re-run must not leave stale violations from a previous attempt.
+    db.execute(
+        delete(Violation).where(
+            Violation.vehicle_id.in_(select(Vehicle.id).where(Vehicle.job_id == job.id))
+        )
+    )
     db.execute(delete(Vehicle).where(Vehicle.job_id == job.id))
 
+    vehicles_by_track: dict[int, Vehicle] = {}
     for summary in summaries:
-        db.add(
-            Vehicle(
-                tracking_id=summary.track_id,
-                vehicle_type=summary.label,
-                registration_number="Unrecognized",
-                job_id=job.id,
-                snapshot_path=snapshot_paths.get(summary.track_id),
-                first_detected_at=summary.first_seen,
-                last_detected_at=summary.last_seen,
+        vehicle = Vehicle(
+            tracking_id=summary.track_id,
+            vehicle_type=summary.label,
+            registration_number="Unrecognized",
+            job_id=job.id,
+            snapshot_path=snapshot_paths.get(summary.track_id),
+            first_detected_at=summary.first_seen,
+            last_detected_at=summary.last_seen,
+        )
+        db.add(vehicle)
+        vehicles_by_track[summary.track_id] = vehicle
+    db.flush()
+
+    violation_dir = output_dir / "violations"
+    persisted_violations: list[Violation] = []
+    persisted_keys: set[tuple[str, int]] = set()
+    for event in violation_events:
+        vehicle = vehicles_by_track.get(event.track_id)
+        if vehicle is None:
+            continue
+        key = (event.violation_type, event.track_id)
+        if key in persisted_keys:
+            continue
+        persisted_keys.add(key)
+
+        evidence_path: str | None = None
+        evidence_hash: str | None = None
+        evidence = evidence_frames.get(key)
+        if evidence is not None:
+            violation_dir.mkdir(parents=True, exist_ok=True)
+            image_file = violation_dir / f"{event.violation_type}_{event.track_id}.jpg"
+            if cv2.imwrite(str(image_file), evidence[1], [cv2.IMWRITE_JPEG_QUALITY, 90]):
+                evidence_path = to_storage_str(image_file)
+                evidence_hash = hashlib.sha256(image_file.read_bytes()).hexdigest()
+
+        seconds = (event.frame_number - 1) / fps if fps else 0.0
+        video_timestamp = (
+            f"{int(seconds // 3600):02d}:{int((seconds % 3600) // 60):02d}:"
+            f"{seconds % 60:06.3f}"
+        )
+        payload = event.as_metadata()
+        payload["event_seconds"] = round(seconds, 3)
+        payload["evidence_sha256"] = evidence_hash
+        persisted_violations.append(
+            Violation(
+                vehicle_id=vehicle.id,
+                camera_id=camera.id,
+                violation_type=event.violation_type,
+                confidence_score=event.confidence,
+                event_timestamp=event.last_seen,
+                video_timestamp=video_timestamp,
+                evidence_image=evidence_path,
+                evidence_sha256=evidence_hash,
+                verification_status="pending",
+                observation_count=event.observations,
+                metadata_json=payload,
             )
         )
+    db.add_all(persisted_violations)
 
     if pending_logs:
         db.add_all(pending_logs)
@@ -356,6 +443,11 @@ def _process(db: Session, job: ProcessingJob, progress_callback: ProgressCallbac
         "class_counts": dict(class_counts),
         "tracks": track_payload,
         "tracks_truncated": len(summaries) > len(track_payload),
+        "violations": len(persisted_violations),
+        "violation_types": dict(
+            Counter(violation.violation_type for violation in persisted_violations)
+        ),
+        "verification": verifier.stats(),
         "detector": {
             "weights": settings.yolo_weights,
             "confidence": settings.detection_confidence,
